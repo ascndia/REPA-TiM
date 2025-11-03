@@ -18,7 +18,7 @@ from accelerate import Accelerator
 from accelerate.logging import get_logger
 from accelerate.utils import ProjectConfiguration, set_seed
 
-from models.sit import SiT_models
+from models.tim import TiM_models
 from loss import SILoss
 from utils import load_encoders
 
@@ -30,6 +30,8 @@ import math
 from torchvision.utils import make_grid
 from timm.data import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from torchvision.transforms import Normalize
+
+from transport import OT_FM
 
 logger = get_logger(__name__)
 
@@ -162,7 +164,7 @@ def main(args):
         raise NotImplementedError()
     z_dims = [encoder.embed_dim for encoder in encoders] if args.enc_type != 'None' else [0]
     block_kwargs = {"fused_attn": args.fused_attn, "qk_norm": args.qk_norm}
-    model = SiT_models[args.model](
+    model = TiM_models[args.model](
         input_size=latent_size,
         num_classes=args.num_classes,
         use_cfg = (args.cfg_prob > 0),
@@ -183,18 +185,42 @@ def main(args):
         [0., 0., 0., 0.]
         ).view(1, 4, 1, 1).to(device)
 
-    # create loss function
-    loss_fn = SILoss(
-        prediction=args.prediction,
-        path_type=args.path_type, 
-        encoders=encoders,
-        accelerator=accelerator,
-        latents_scale=latents_scale,
-        latents_bias=latents_bias,
-        weighting=args.weighting
+    transport = OT_FM(
+        P_mean=-0.4,
+        P_std=1,
+        sigma_d=1.0,
+        T_max=1.0,
+        T_min=0.0,
+        enhance_target=False,
     )
+    # create loss function
+    if args.loss_type == 'si':
+        loss_fn = SILoss(
+            transport=transport,
+            prediction=args.prediction,
+            path_type=args.path_type, 
+            encoders=encoders,
+            latents_scale=latents_scale,
+            latents_bias=latents_bias,
+            weighting=args.weighting
+        )
+    elif args.loss_type == 'transition':
+        from loss import TransitionLoss
+        loss_fn = TransitionLoss(
+            transport=transport,
+            diffusion_ratio=0.5,
+            consistency_ratio=0.1,
+            derivative_type='dde',
+            differential_epsilon=0.005,
+            weight_time_type='sqrt',
+            weight_time_tangent=True,
+            encoders=encoders,
+        )
+    else:
+        raise NotImplementedError(f"Unknown loss type: {args.loss_type}")
+    
     if accelerator.is_main_process:
-        logger.info(f"SiT Parameters: {sum(p.numel() for p in model.parameters()):,}")
+        logger.info(f"TiM Parameters: {sum(p.numel() for p in model.parameters()):,}")
     
     # Setup optimizer (we used default Adam betas=(0.9, 0.999) and a constant learning rate of 1e-4 in our paper):
     if args.allow_tf32:
@@ -261,7 +287,7 @@ def main(args):
     if accelerator.is_main_process:
         tracker_config = vars(copy.deepcopy(args))
         accelerator.init_trackers(
-            project_name="REPA", 
+            project_name="REPA-TiM", 
             config=tracker_config,
             init_kwargs={
                 "wandb": {"name": f"{args.exp_name}"}
@@ -468,8 +494,9 @@ def parse_args(input_args=None):
     parser.add_argument("--num-workers", type=int, default=4)
 
     # loss
-    parser.add_argument("--path-type", type=str, default="linear", choices=["linear", "cosine"])
-    parser.add_argument("--prediction", type=str, default="v", choices=["v"]) # currently we only support v-prediction
+    parser.add_argument("--loss-type", type=str, default="transition", choices=["si", "transition"])
+    parser.add_argument("--path-type", type=str, default="linear")
+    parser.add_argument("--prediction", type=str, default="v")
     parser.add_argument("--cfg-prob", type=float, default=0.1)
     parser.add_argument("--enc-type", type=str, default='dinov2-vit-b')
     parser.add_argument("--proj-coeff", type=float, default=0.5)
