@@ -49,7 +49,7 @@ DATA_SIZE=30000
 ORIGINAL_BATCH_SIZE=256
 ORIGINAL_MAX_TRAIN_STEPS=400000
 
-DIVIDE_FACTOR=32
+DIVIDE_FACTOR=1
 
 BATCH_SIZE=$((ORIGINAL_BATCH_SIZE / DIVIDE_FACTOR))
 MAX_TRAIN_STEPS=$(((ORIGINAL_MAX_TRAIN_STEPS * DIVIDE_FACTOR) * DATA_SIZE / IMAGENET_SIZE))
@@ -68,10 +68,12 @@ accelerate launch train.py \
   --proj-coeff=0.5 \
   --encoder-depth=8 \
   --output-dir="exps" \
-  --exp-name="tim-otfm-dinov2-b-enc8" \
+  --exp-name="tim-otfm-dinov2-b-enc8-da:true-proj-coeff:0.5" \
   --data-dir="${DATA_DIR}" \
   --batch-size ${BATCH_SIZE} \
   --max-train-steps ${MAX_TRAIN_STEPS} \
+  --sampling-steps 1000 \
+  --learning-rate=1e-5 \
   --use-8bit-optim \
   --num-classes 1 \
   --resolution 128 \

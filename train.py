@@ -163,7 +163,7 @@ def main(args):
     else:
         raise NotImplementedError()
     z_dims = [encoder.embed_dim for encoder in encoders] if args.enc_type != 'None' else [0]
-    block_kwargs = {"fused_attn": args.fused_attn, "qk_norm": args.qk_norm}
+    block_kwargs = {"fused_attn": args.fused_attn, "qk_norm": args.qk_norm, "distance_aware": True}
     model = TiM_models[args.model](
         input_size=latent_size,
         num_classes=args.num_classes,
@@ -387,27 +387,40 @@ def main(args):
 
             if (global_step == 1 or (global_step % args.sampling_steps == 0 and global_step > 0)):
                 from samplers import euler_sampler
+                
+                sample_step_counts = [1, 4, 20, 50]
+                log_images = {} # Dictionary to hold images for wandb
+
                 with torch.no_grad():
-                    samples = euler_sampler(
-                        model, 
-                        xT, 
-                        ys,
-                        num_steps=50, 
-                        cfg_scale=4.0,
-                        guidance_low=0.,
-                        guidance_high=1.,
-                        path_type=args.path_type,
-                        heun=False,
-                        num_classes=args.num_classes,
-                    ).to(torch.float32)
-                    samples = vae.decode((samples -  latents_bias) / latents_scale).sample
                     gt_samples = vae.decode((gt_xs - latents_bias) / latents_scale).sample
-                    samples = (samples + 1) / 2.
                     gt_samples = (gt_samples + 1) / 2.
-                out_samples = accelerator.gather(samples.to(torch.float32))
-                gt_samples = accelerator.gather(gt_samples.to(torch.float32))
-                accelerator.log({"samples": wandb.Image(array2grid(out_samples)),
-                                 "gt_samples": wandb.Image(array2grid(gt_samples))})
+                    gt_samples_gathered = accelerator.gather(gt_samples.to(torch.float32))
+                    log_images["gt_samples"] = wandb.Image(array2grid(gt_samples_gathered))
+
+                    for steps in sample_step_counts:
+                        samples = euler_sampler(
+                            model, 
+                            xT, 
+                            ys,
+                            num_steps=steps, 
+                            cfg_scale=4.0,
+                            guidance_low=0.,
+                            guidance_high=1.,
+                            path_type=args.path_type,
+                            heun=False,
+                            num_classes=args.num_classes,
+                        ).to(torch.float32)
+                        
+                        samples = vae.decode((samples - latents_bias) / latents_scale).sample
+                        samples = (samples + 1) / 2.
+                        out_samples = accelerator.gather(samples.to(torch.float32))
+                        
+                        # Add to log dictionary with a unique key
+                        log_key = f"samples_{steps}_steps"
+                        log_images[log_key] = wandb.Image(array2grid(out_samples))
+                
+                # Log all images at once
+                accelerator.log(log_images)
                 logging.info("Generating EMA samples done.")
 
             logs = {

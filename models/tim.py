@@ -196,7 +196,8 @@ class TiMBlock(nn.Module):
             num_heads=num_heads, 
             qkv_bias=True, 
             qk_norm=block_kwargs.get("qk_norm", False),
-            norm_layer=partial(nn.LayerNorm, eps=1e-6)  
+            norm_layer=partial(nn.LayerNorm, eps=1e-6),
+            distance_aware=block_kwargs.get("distance_aware", False),
         )
         if "fused_attn" in block_kwargs.keys():
             self.attn.fused_attn = block_kwargs["fused_attn"]

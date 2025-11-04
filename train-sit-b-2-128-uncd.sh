@@ -71,6 +71,7 @@ accelerate launch train.py \
   --data-dir="${DATA_DIR}" \
   --batch-size ${BATCH_SIZE} \
   --max-train-steps ${MAX_TRAIN_STEPS} \
+  --sampling-steps 2000 \
   --use-8bit-optim \
   --num-classes 1 \
   --resolution 128 \
